@@ -7,8 +7,8 @@ from pathlib import Path
 
 URL = "https://portal.nau.edu.ua/schedule/group?id=1828"
 
-BOT_TOKEN = os.environ["8774872096:AAHd7gboMGuyNkC-v2u1QcpyUzYm9aEGhGc"]
-CHAT_ID = os.environ["626496937"]
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+CHAT_ID = os.environ["CHAT_ID"]
 
 STATE_FILE = Path("sent.json")
 
