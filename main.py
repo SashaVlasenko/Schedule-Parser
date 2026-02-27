@@ -27,6 +27,8 @@ def parse_time_range(time_str: str):
     h2, m2 = map(int, end_str.split(":"))
     return time(h1, m1), time(h2, m2)
 
+send_telegram_message("Тест: бот працює і відправляє повідомлення ✅")
+
 def main():
     now = datetime.now(KYIV_TZ)
     today = now.date()
