@@ -8,10 +8,9 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
 
 SCHEDULE_URL = "https://portal.nau.edu.ua/schedule/group?id=1828"
-
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-WEEK1_START = date(2026, 2, 16)  # перший тиждень почався 16.02.2026
+WEEK1_START = date(2026, 2, 16)  # перший тиждень
 
 def get_current_week(today: date) -> int:
     weeks_passed = (today - WEEK1_START).days // 7
@@ -27,29 +26,21 @@ def parse_time_range(time_str: str):
     h2, m2 = map(int, end_str.split(":"))
     return time(h1, m1), time(h2, m2)
 
-send_telegram_message("Тест: бот працює і відправляє повідомлення ✅")
-
 def main():
     now = datetime.now(KYIV_TZ)
     today = now.date()
     weekday = today.weekday()  # 0 = понеділок
     current_week = get_current_week(today)
 
-    print("Now:", now)
-    print("Current week:", current_week)
-
     resp = requests.get(SCHEDULE_URL, timeout=30)
     resp.raise_for_status()
-
     soup = BeautifulSoup(resp.text, "html.parser")
 
     table = soup.select_one("table.schedule")
     if not table:
-        print("Schedule table not found")
         return
 
     rows = table.select("tbody tr")
-
     lessons = []
 
     for row in rows:
@@ -57,11 +48,10 @@ def main():
         if not time_cell:
             continue
 
-        time_range = time_cell.text.strip()  # типу 08:00-09:35
-        start_t, end_t = parse_time_range(time_range)
+        time_range = time_cell.text.strip()  # 08:00-09:35
+        start_t, _ = parse_time_range(time_range)
 
         day_cells = row.select("td")
-
         if weekday >= len(day_cells):
             continue
 
@@ -73,18 +63,18 @@ def main():
             type_el = pair.select_one(".activity-tag")
             room_el = pair.select_one(".room span")
 
-            subject = subject_el.text.strip() if subject_el else "Невідомий предмет"
+            subject = subject_el.text.strip() if subject_el else "Предмет"
             activity = type_el.text.strip() if type_el else "Заняття"
             room = room_el.text.strip() if room_el else "—"
 
-            # Перевірка тижня (якщо в клітинці вказано, для якого тижня пара)
-            groups_text = pair.get_text(" ", strip=True)
-            if "Тиждень 1" in groups_text and current_week != 1:
+            text_block = pair.get_text(" ", strip=True)
+            if "Тиждень 1" in text_block and current_week != 1:
                 continue
-            if "Тиждень 2" in groups_text and current_week != 2:
+            if "Тиждень 2" in text_block and current_week != 2:
                 continue
 
             lesson_start_dt = datetime.combine(today, start_t, tzinfo=KYIV_TZ)
+
             lessons.append({
                 "subject": subject,
                 "activity": activity,
@@ -93,12 +83,11 @@ def main():
                 "time_range": time_range,
             })
 
-    print("Lessons found:", lessons)
-
     for lesson in lessons:
         notify_time = lesson["start"] - timedelta(minutes=10)
 
-        if notify_time <= now <= lesson["start"]:
+        # Ширше вікно, щоб не пропускало запуск GitHub Actions
+        if notify_time <= now <= lesson["start"] + timedelta(minutes=5):
             msg = (
                 f"⏰ Скоро пара!\n\n"
                 f"📚 {lesson['subject']}\n"
@@ -107,7 +96,6 @@ def main():
                 f"🕘 Час: {lesson['time_range']}"
             )
             send_telegram_message(msg)
-            print("Sent notification:", msg)
 
 if __name__ == "__main__":
     main()
