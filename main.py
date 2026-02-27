@@ -18,7 +18,8 @@ def get_current_week(today: date) -> int:
 
 def send_telegram_message(text: str):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": CHAT_ID, "text": text})
+    r = requests.post(url, json={"chat_id": CHAT_ID, "text": text}, timeout=30)
+    print("Telegram status:", r.status_code)
 
 def parse_time_range(time_str: str):
     start_str, end_str = time_str.split("-")
@@ -32,12 +33,17 @@ def main():
     weekday = today.weekday()  # 0 = понеділок
     current_week = get_current_week(today)
 
+    print("Now (Kyiv):", now)
+    print("Weekday:", weekday)
+    print("Current week:", current_week)
+
     resp = requests.get(SCHEDULE_URL, timeout=30)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
     table = soup.select_one("table.schedule")
     if not table:
+        print("❌ Schedule table not found")
         return
 
     rows = table.select("tbody tr")
@@ -56,12 +62,14 @@ def main():
             continue
 
         cell = day_cells[weekday]
-        pairs = cell.select(".pair")
+
+        # 👇 ширші селектори, щоб не ламалось при зміні верстки
+        pairs = cell.select("div.pair")
 
         for pair in pairs:
-            subject_el = pair.select_one(".subject")
-            type_el = pair.select_one(".activity-tag")
-            room_el = pair.select_one(".room span")
+            subject_el = pair.select_one("div.subject")
+            type_el = pair.select_one("div.activity-tag")
+            room_el = pair.select_one("div.room span")
 
             subject = subject_el.text.strip() if subject_el else "Предмет"
             activity = type_el.text.strip() if type_el else "Заняття"
@@ -83,10 +91,14 @@ def main():
                 "time_range": time_range,
             })
 
+    print("Lessons found:", lessons)
+
+    sent_any = False
+
     for lesson in lessons:
         notify_time = lesson["start"] - timedelta(minutes=10)
 
-        # Ширше вікно, щоб не пропускало запуск GitHub Actions
+        # ширше вікно, щоб не пропускало запуск GitHub Actions
         if notify_time <= now <= lesson["start"] + timedelta(minutes=5):
             msg = (
                 f"⏰ Скоро пара!\n\n"
@@ -96,6 +108,11 @@ def main():
                 f"🕘 Час: {lesson['time_range']}"
             )
             send_telegram_message(msg)
+            sent_any = True
+            print("✅ Sent:", msg)
+
+    if not sent_any:
+        print("ℹ️ No lessons to notify right now")
 
 if __name__ == "__main__":
     main()
