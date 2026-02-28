@@ -2,19 +2,28 @@ name: NAU Schedule Notifier
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
-  workflow_dispatch:
+    - cron: "*/1 * * * *"  # Запуск кожні 5 хвилин
+  workflow_dispatch:        # Дозволяє запуск вручну
 
 jobs:
   run:
     runs-on: ubuntu-latest
+
     steps:
+      # 1️⃣ Клон репозиторію
       - uses: actions/checkout@v4
+
+      # 2️⃣ Встановлення Python
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt
-      - run: python main.py
+
+      # 3️⃣ Встановлення залежностей
+      - name: Install dependencies
+        run: pip install --upgrade pip && pip install -r requirements.txt
+
+      # 4️⃣ Запуск бота
+      - name: Run NAU Schedule Notifier
+        run: python main.py
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.CHAT_ID }}

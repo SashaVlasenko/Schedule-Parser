@@ -1,52 +1,56 @@
 import os
+import time
 import requests
 from bs4 import BeautifulSoup
-from datetime import datetime, timedelta, date, time
+from datetime import datetime, timedelta, date, time as dtime
 from zoneinfo import ZoneInfo
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-CHAT_ID = os.environ["CHAT_ID"]
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+if not BOT_TOKEN:
+    raise RuntimeError("Set BOT_TOKEN env var")
 
 SCHEDULE_URL = "https://portal.nau.edu.ua/schedule/group?id=1828"
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
+# Перший тиждень почався 16.02.2026
 WEEK1_START = date(2026, 2, 16)
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; NAU-Schedule-Bot/1.0)"}
 
 def get_current_week(today: date) -> int:
     weeks_passed = (today - WEEK1_START).days // 7
     return 1 if weeks_passed % 2 == 0 else 2
 
-def send_telegram_message(text: str):
+def send_telegram_message_to(chat_id: int, text: str):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    requests.post(url, json={"chat_id": CHAT_ID, "text": text}, timeout=30)
+    r = requests.post(url, json={"chat_id": chat_id, "text": text}, timeout=30)
+    r.raise_for_status()
 
 def get_updates(offset=None):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates"
-    params = {"timeout": 10}
-    if offset:
+    params = {"timeout": 20}
+    if offset is not None:
         params["offset"] = offset
     r = requests.get(url, params=params, timeout=30)
     r.raise_for_status()
-    return r.json()["result"]
+    return r.json().get("result", [])
 
 def parse_time_range(time_str: str):
     start_str, end_str = time_str.split("-")
     h1, m1 = map(int, start_str.split(":"))
     h2, m2 = map(int, end_str.split(":"))
-    return time(h1, m1), time(h2, m2)
+    return dtime(h1, m1), dtime(h2, m2)
 
 def fetch_week_schedule(for_date: date):
-    weekday = for_date.weekday()
     current_week = get_current_week(for_date)
 
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; ScheduleBot/1.0)"}
-    resp = requests.get(SCHEDULE_URL, headers=headers, timeout=30)
+    resp = requests.get(SCHEDULE_URL, headers=HEADERS, timeout=30)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
     table = soup.select_one("table.schedule")
     if not table:
-        return {}
+        return {i: [] for i in range(5)}
 
     rows = table.select("tbody tr")
     week_data = {i: [] for i in range(5)}  # 0-4: пн-пт
@@ -57,8 +61,6 @@ def fetch_week_schedule(for_date: date):
             continue
 
         time_range = time_cell.text.strip()
-        start_t, _ = parse_time_range(time_range)
-
         day_cells = row.select("td")
 
         for day_idx in range(min(5, len(day_cells))):
@@ -106,41 +108,49 @@ def format_week_message(week_data, current_week):
 
     return "\n".join(lines)
 
+def format_today_message(week_data, today_idx, current_week):
+    lessons = week_data.get(today_idx, [])
+    if not lessons:
+        return "📅 Сьогодні пар немає 🎉"
+
+    lines = [f"📅 Пари на сьогодні (тиждень {current_week}):\n"]
+    for l in lessons:
+        lines.append(
+            f"⏰ {l['time_range']} | {l['subject']} ({l['activity']}), ауд. {l['room']}"
+        )
+    return "\n".join(lines)
+
+_last_update_id = None
+
 def handle_commands():
-    updates = get_updates()
+    global _last_update_id
+    updates = get_updates(offset=_last_update_id + 1 if _last_update_id is not None else None)
     if not updates:
         return
 
-    last_update_id = updates[-1]["update_id"]
     for upd in updates:
+        _last_update_id = upd["update_id"]
         msg = upd.get("message", {})
-        text = msg.get("text", "")
+        text = (msg.get("text") or "").strip()
         chat_id = msg.get("chat", {}).get("id")
 
-        if chat_id and text == "/week":
-            today = datetime.now(KYIV_TZ).date()
-            current_week = get_current_week(today)
-            week_data = fetch_week_schedule(today)
-            msg_text = format_week_message(week_data, current_week)
-            send_telegram_message(msg_text)
+        if not chat_id:
+            continue  # пропускаємо повідомлення без chat_id
 
-        if chat_id and text == "/today":
-            today = datetime.now(KYIV_TZ).date()
-            current_week = get_current_week(today)
-            week_data = fetch_week_schedule(today)
-            lessons = week_data.get(today.weekday(), [])
-            if not lessons:
-                send_telegram_message("📅 Сьогодні пар немає 🎉")
-            else:
-                lines = [f"📅 Пари на сьогодні (тиждень {current_week}):\n"]
-                for l in lessons:
-                    lines.append(
-                        f"⏰ {l['time_range']} | {l['subject']} ({l['activity']}), ауд. {l['room']}"
-                    )
-                send_telegram_message("\n".join(lines))
+        now = datetime.now(KYIV_TZ)
+        today = now.date()
+        current_week = get_current_week(today)
 
-    # відмічаємо апдейти як прочитані
-    get_updates(offset=last_update_id + 1)
+        if text == "/week":
+            week_data = fetch_week_schedule(today)
+            send_telegram_message_to(chat_id, format_week_message(week_data, current_week))
+
+        elif text == "/today":
+            week_data = fetch_week_schedule(today)
+            send_telegram_message_to(chat_id, format_today_message(week_data, today.weekday(), current_week))
+
+        elif text == "/ping":
+            send_telegram_message_to(chat_id, "🏓 Pong! Бот онлайн.")
 
 def notify_before_lessons():
     now = datetime.now(KYIV_TZ)
@@ -148,8 +158,7 @@ def notify_before_lessons():
     weekday = today.weekday()
     current_week = get_current_week(today)
 
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; ScheduleBot/1.0)"}
-    resp = requests.get(SCHEDULE_URL, headers=headers, timeout=30)
+    resp = requests.get(SCHEDULE_URL, headers=HEADERS, timeout=30)
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
@@ -200,11 +209,20 @@ def notify_before_lessons():
                     f"🏫 Аудиторія: {room}\n"
                     f"🕘 Час: {time_range}"
                 )
-                send_telegram_message(msg)
+                # Тут надсилаємо лише собі (можна залишити старий CHAT_ID)
+                chat_id = int(os.environ.get("CHAT_ID", 0))
+                if chat_id:
+                    send_telegram_message_to(chat_id, msg)
 
-def main():
-    handle_commands()
-    notify_before_lessons()
+def main_loop():
+    print("Bot started...")
+    while True:
+        try:
+            handle_commands()
+            notify_before_lessons()
+        except Exception as e:
+            print("Error:", e)
+        time.sleep(60)  # раз на хвилину
 
 if __name__ == "__main__":
-    main()
+    main_loop()
