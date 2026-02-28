@@ -2,7 +2,7 @@ name: NAU Schedule Notifier
 
 on:
   schedule:
-    - cron: "*/1 * * * *"  # Запуск кожні 5 хвилин
+    - cron: "*/1 * * * *"  # Запуск кожну 1 хвилин
   workflow_dispatch:        # Дозволяє запуск вручну
 
 jobs:
